@@ -1,5 +1,7 @@
 [package]
 name = "gitoxide-python"
+# Releases overwrite this from the git tag at build time
+# (.github/scripts/set-version.sh), so it does not need bumping by hand.
 version = "0.4.1"
 edition = "2021"
 description = "Fast, pure-Rust Git for Python — PyO3 bindings to the gitoxide (gix) engine"
