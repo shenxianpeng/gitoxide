@@ -1,0 +1,119 @@
+name: Auto release
+
+# Cuts a patch release (e.g. 0.4.1 -> 0.4.2) when the gix version on main
+# differs from the one in the latest release, i.e. after an upstream gix
+# update has been merged. Nothing else triggers a release; feature releases
+# stay manual (publish the release-drafter draft as before).
+#
+# Order: test the commit -> build + publish to PyPI -> create the tag and the
+# GitHub release. If anything fails, no tag is created and the next run
+# tries again.
+#
+# Why a schedule as well as `push`: merges done by Actions (auto-merge.yml
+# enables auto-merge with GITHUB_TOKEN) do not trigger other workflows, so a
+# push event never arrives for Dependabot merges. For the same reason this
+# workflow calls publish.yml directly instead of relying on the tag push.
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 03:17 UTC
+  push:
+    branches: [main]
+    paths: [Cargo.lock]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Decide whether to release
+    runs-on: ubuntu-latest
+    if: github.repository == 'shenxianpeng/gitoxide' && github.ref == 'refs/heads/main'
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      notes: ${{ steps.decide.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare gix with the latest release
+        id: decide
+        run: |
+          set -euo pipefail
+          gix_at() {
+            git show "$1:Cargo.lock" |
+              awk '$0 == "name = \"gix\"" { getline; gsub(/"/, "", $3); print $3; exit }'
+          }
+
+          last_tag=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n1)
+          if [ -z "$last_tag" ]; then
+            echo "No release tag yet; nothing to do."; exit 0
+          fi
+          if [ "$(git rev-parse "$last_tag^{commit}")" = "$(git rev-parse HEAD)" ]; then
+            echo "HEAD is already released as $last_tag."; exit 0
+          fi
+
+          old=$(gix_at "$last_tag")
+          new=$(gix_at HEAD)
+          echo "gix in $last_tag: $old, on main: $new"
+          if [ "$old" = "$new" ]; then
+            echo "gix unchanged; nothing to release."; exit 0
+          fi
+
+          IFS=. read -r major minor patch <<< "${last_tag#v}"
+          next="$major.$minor.$((${patch%%[!0-9]*} + 1))"
+          echo "Releasing $next"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "notes=Automated release: gix $old → $new." >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: Test
+    needs: check
+    if: needs.check.outputs.version != ''
+    uses: ./.github/workflows/CI.yml
+
+  publish:
+    name: Publish
+    needs: [check, ci]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+    secrets:
+      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+
+  github-release:
+    name: Tag and GitHub release
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.check.outputs.version }}
+          NOTES: ${{ needs.check.outputs.notes }}
+        run: |
+          set -euo pipefail
+          # release-drafter may already hold a draft for this tag: publish it
+          # (keeps its notes) instead of creating a second release.
+          draft_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" | head -n1)
+          if [ -n "$draft_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$draft_id" \
+              -f draft=false -f target_commitish="$GITHUB_SHA" -f make_latest=true \
+              --jq '.html_url'
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES" --generate-notes
+          fi

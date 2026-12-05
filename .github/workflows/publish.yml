@@ -6,12 +6,29 @@ name: Publish to PyPI
 # Pre-built wheels are produced for Linux (manylinux, x86_64 + aarch64), macOS
 # (x86_64 + Apple Silicon), and Windows — all using maturin.
 
+#
+# The version comes from the release: the `v*` tag that triggered the run, or
+# the `version` input when auto-release.yml calls this workflow. It is stamped
+# into Cargo.toml before building, so Cargo.toml need not be bumped by hand.
+
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      version:
+        description: Version to build and publish, e.g. 1.2.3
+        required: true
+        type: string
+    secrets:
+      PYPI_API_TOKEN:
+        required: true
 
 permissions:
   contents: read
+
+env:
+  RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
 
 jobs:
   linux:
@@ -21,6 +38,9 @@ jobs:
         target: [x86_64, aarch64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set the release version
+        shell: bash
+        run: .github/scripts/set-version.sh "$RELEASE_VERSION"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
@@ -42,6 +62,9 @@ jobs:
         target: [x86_64, aarch64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set the release version
+        shell: bash
+        run: .github/scripts/set-version.sh "$RELEASE_VERSION"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
@@ -59,6 +82,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set the release version
+        shell: bash
+        run: .github/scripts/set-version.sh "$RELEASE_VERSION"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
@@ -76,6 +102,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set the release version
+        shell: bash
+        run: .github/scripts/set-version.sh "$RELEASE_VERSION"
       - name: Build sdist
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
@@ -106,3 +135,6 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
+          # Lets a re-run finish (e.g. auto-release.yml retrying after the
+          # GitHub release step failed) once the files are already on PyPI.
+          skip-existing: true

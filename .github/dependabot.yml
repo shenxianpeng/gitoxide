@@ -4,7 +4,23 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a few days after a crate is published before proposing it, so a
+    # compromised or yanked release has time to be caught upstream. Security
+    # updates are not subject to the cooldown.
+    cooldown:
+      default-days: 3
     groups:
+      # The upstream engine and the binding layer. PRs for this group are
+      # auto-merged once CI passes (see workflows/auto-merge.yml), and a gix
+      # bump on main is released automatically (see workflows/auto-release.yml).
+      # Must stay before `rust-deps`: a dependency goes to the first matching
+      # group.
+      gix-pyo3:
+        patterns:
+          - "gix"
+          - "gix-*"
+          - "pyo3"
+          - "pyo3-*"
       rust-deps:
         patterns:
           - "*"
