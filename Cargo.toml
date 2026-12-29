@@ -30,8 +30,8 @@ gix = { version = "0.90", default-features = false, features = [
 
 [dependencies.pyo3]
 version = "0.30"
-# `abi3-py39` builds a single wheel compatible with CPython 3.9+.
-features = ["extension-module", "abi3-py39"]
+# `abi3-py310` builds a single wheel compatible with CPython 3.10+.
+features = ["extension-module", "abi3-py310"]
 
 [profile.release]
 lto = "thin"
